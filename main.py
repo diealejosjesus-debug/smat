@@ -1,5 +1,7 @@
 from fastapi import FastAPI, HTTPException, Depends
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from pydantic import BaseModel
 from typing import List
 from datetime import datetime
@@ -30,6 +32,17 @@ Permite la telemetría de sensores en tiempo real y el cálculo de niveles de ri
         "name": "Apache 2.0",
         "url": "https://www.apache.org/licenses/LICENSE-2.0.html",
     },
+)
+
+# ========== CORS ==========
+origins = ["*"]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -172,4 +185,26 @@ def historial_y_promedio(id: int, db: Session = Depends(get_db)):
         ],
         "conteo": len(valores),
         "promedio": round(promedio, 2)
+    }
+
+
+# 7. Dashboard de estadísticas
+@app.get("/estaciones/stats",
+    tags=["Auditoría"],
+    summary="Resumen ejecutivo del sistema",
+    description="Dashboard: total de estaciones, total de lecturas e identificación del punto crítico máximo.")
+def estadisticas_sistema(db: Session = Depends(get_db)):
+    total_estaciones = db.query(func.count(models.EstacionDB.id)).scalar()
+    total_lecturas = db.query(func.count(models.LecturaDB.id)).scalar()
+    valor_maximo = db.query(func.max(models.LecturaDB.valor)).scalar()
+    lectura_critica = db.query(models.LecturaDB).filter(
+        models.LecturaDB.valor == valor_maximo
+    ).first()
+    return {
+        "total_estaciones": total_estaciones,
+        "total_lecturas": total_lecturas,
+        "punto_critico": {
+            "estacion_id": lectura_critica.estacion_id if lectura_critica else None,
+            "valor_maximo": valor_maximo
+        }
     }

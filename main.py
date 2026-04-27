@@ -1,13 +1,14 @@
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from pydantic import BaseModel
-from typing import List
 from datetime import datetime
 
 import models
 from database import engine, get_db
+from auth import crear_token_acceso, obtener_identidad_actual
 
 models.Base.metadata.create_all(bind=engine)
 
@@ -59,12 +60,25 @@ class LecturaCreate(BaseModel):
 
 # ========== ENDPOINTS ==========
 
-# 1. Crear estación
+# 0. Login - obtener token
+@app.post("/token", tags=["Seguridad"],
+    summary="Obtener token de acceso",
+    description="Genera un JWT válido por 30 minutos para autenticar las operaciones críticas.")
+async def login_para_obtener_token():
+    token = crear_token_acceso({"sub": "admin_smat"})
+    return {"access_token": token, "token_type": "bearer"}
+
+
+# 1. Crear estación (PROTEGIDO)
 @app.post("/estaciones/", status_code=201,
     tags=["Gestión de Infraestructura"],
     summary="Registrar una nueva estación de monitoreo",
-    description="Inserta una estación física (ej. río, volcán, zona sísmica) en la base de datos.")
-def crear_estacion(estacion: EstacionCreate, db: Session = Depends(get_db)):
+    description="Inserta una estación física en la base de datos. Requiere token JWT.")
+def crear_estacion(
+    estacion: EstacionCreate,
+    db: Session = Depends(get_db),
+    usuario: str = Depends(obtener_identidad_actual)
+):
     nueva = models.EstacionDB(
         id=estacion.id,
         nombre=estacion.nombre,
@@ -80,7 +94,7 @@ def crear_estacion(estacion: EstacionCreate, db: Session = Depends(get_db)):
 @app.get("/estaciones/",
     tags=["Gestión de Infraestructura"],
     summary="Listar todas las estaciones",
-    description="Retorna la lista completa de estaciones registradas en la base de datos.")
+    description="Retorna la lista completa de estaciones registradas.")
 def listar_estaciones(db: Session = Depends(get_db)):
     return db.query(models.EstacionDB).all()
 
@@ -89,23 +103,30 @@ def listar_estaciones(db: Session = Depends(get_db)):
 @app.get("/lecturas/",
     tags=["Telemetría de Sensores"],
     summary="Listar todas las lecturas",
-    description="Retorna todas las lecturas de sensores registradas en el sistema.")
+    description="Retorna todas las lecturas de sensores registradas.")
 def listar_lecturas(db: Session = Depends(get_db)):
     return db.query(models.LecturaDB).all()
 
 
-# 4. Registrar lectura
+# 4. Registrar lectura (PROTEGIDO + validación cruzada)
 @app.post("/lecturas/", status_code=201,
     tags=["Telemetría de Sensores"],
     summary="Recibir datos de telemetría",
-    description="Recibe el valor capturado por un sensor y lo vincula a una estación existente.")
-def registrar_lectura(lectura: LecturaCreate, db: Session = Depends(get_db)):
-    estacion = db.query(models.EstacionDB).filter(
+    description="Registra una lectura. Valida token JWT y existencia de la estación.")
+def registrar_lectura(
+    lectura: LecturaCreate,
+    db: Session = Depends(get_db),
+    usuario: str = Depends(obtener_identidad_actual)
+):
+    estacion_db = db.query(models.EstacionDB).filter(
         models.EstacionDB.id == lectura.estacion_id
     ).first()
 
-    if not estacion:
-        raise HTTPException(status_code=404, detail="Estación no encontrada")
+    if not estacion_db:
+        raise HTTPException(
+            status_code=404,
+            detail="Error de Integridad: La estación no existe en la base de datos."
+        )
 
     nueva_lectura = models.LecturaDB(
         valor=lectura.valor,
@@ -122,7 +143,7 @@ def registrar_lectura(lectura: LecturaCreate, db: Session = Depends(get_db)):
 @app.get("/estaciones/{id}/riesgo",
     tags=["Análisis de Riesgo"],
     summary="Evaluar nivel de peligro actual",
-    description="Analiza la última lectura de una estación y determina si el estado es NORMAL, ALERTA o PELIGRO.",
+    description="Analiza la última lectura y determina si el estado es NORMAL, ALERTA o PELIGRO.",
     responses={404: {"description": "Estación no encontrada"}})
 def obtener_riesgo(id: int, db: Session = Depends(get_db)):
     estacion = db.query(models.EstacionDB).filter(
@@ -153,7 +174,7 @@ def obtener_riesgo(id: int, db: Session = Depends(get_db)):
 @app.get("/estaciones/{id}/historial",
     tags=["Reportes Históricos"],
     summary="Ver historial de lecturas",
-    description="Retorna el conteo total y promedio de lecturas registradas para una estación.",
+    description="Retorna conteo total y promedio de lecturas de una estación.",
     responses={404: {"description": "Estación no encontrada"}})
 def historial_y_promedio(id: int, db: Session = Depends(get_db)):
     estacion = db.query(models.EstacionDB).filter(
@@ -167,22 +188,14 @@ def historial_y_promedio(id: int, db: Session = Depends(get_db)):
     ).all()
 
     if not lecturas:
-        return {
-            "estacion_id": id,
-            "lecturas": [],
-            "conteo": 0,
-            "promedio": 0.0
-        }
+        return {"estacion_id": id, "lecturas": [], "conteo": 0, "promedio": 0.0}
 
     valores = [l.valor for l in lecturas]
     promedio = sum(valores) / len(valores)
 
     return {
         "estacion_id": id,
-        "lecturas": [
-            {"valor": l.valor, "timestamp": l.timestamp}
-            for l in lecturas
-        ],
+        "lecturas": [{"valor": l.valor, "timestamp": l.timestamp} for l in lecturas],
         "conteo": len(valores),
         "promedio": round(promedio, 2)
     }

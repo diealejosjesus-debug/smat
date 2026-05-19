@@ -1,10 +1,24 @@
-# Python
+# ── PYTHON / BACKEND ──────────────────────
 smat_backend/venv/
-*.pyc
-__pycache__/
-*.sqlite3
+smat_backend/__pycache__/
+smat_backend/app/__pycache__/
+smat_backend/*.pyc
+smat_backend/*.db
+smat_backend/*.sqlite3
+smat_backend/.env
 
-# Flutter
+# ── FLUTTER / MOBILE ──────────────────────
 mobile/build/
 mobile/.dart_tool/
+mobile/.flutter-plugins
 mobile/.flutter-plugins-dependencies
+mobile/.pub-cache/
+mobile/.pub/
+mobile/android/local.properties
+mobile/ios/Flutter/Generated.xcconfig
+
+# ── GENERAL ───────────────────────────────
+.DS_Store
+.vscode/
+.idea/
+*.log

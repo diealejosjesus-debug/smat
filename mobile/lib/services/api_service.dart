@@ -1,11 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../models/estacion.dart';
 import 'auth_service.dart';
 
 class ApiService {
   final String baseUrl = "http://localhost:8000";
+
+  // Si el servidor responde 401, borra el token
+  Future<void> _manejar401(BuildContext? context) async {
+    await AuthService().logout();
+    if (context != null && context.mounted) {
+      Navigator.pushNamedAndRemoveUntil(context, '/login', (route) => false);
+    }
+  }
 
   // GET - Listar estaciones
   Future<List<Estacion>> fetchEstaciones() async {
